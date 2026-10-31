@@ -20,6 +20,7 @@
 #define NVN_DIRTY_SPLIT 0
 #endif
 #include "nvn_dirty.h"
+#include "host_context.h"
 #include "../../host/dm.h"
 #include <stdatomic.h>
 #include <pthread.h>
@@ -250,7 +251,7 @@ static int on_fault(void *addr, int is_write, void *uc) {
     rd_check(r, p, 0, pc, 0, (uintptr_t)addr);   // OOT: a pending GPU reader of this page -> this write waits for its submission to complete
     uint8_t st = PG_PROT;
     if (atomic_compare_exchange_strong(&r->state[p], &st, PG_BUSY)) { unprotect_page(r, p); atomic_fetch_add(&g_faults, 1);
-        if (g_drec_on && uc) { _STRUCT_MCONTEXT64 *mc = ((ucontext_t *)uc)->uc_mcontext; drec_add(r->base + (p << g_shift), mc->__ss.__pc, mc->__ss.__lr, 0); }
+        if (g_drec_on && uc) { ucontext_t *u = uc; drec_add(r->base + (p << g_shift), u->UC_PC, u->UC_LR, 0); }
         return 1; }
     if (st == PG_BUSY) return busy_wait(r, p, BUSY_SITE_FAULT);   // 别的线程正在改这页的保护：等它改完重执行（改成了只读就再缺页一次、走上面那一支） | Another thread is changing this page's protection: wait for it to finish and re-execute (if it became read-only, it faults once more and takes the branch above)
     return atomic_load(&r->gen[p]) != 0;   // 刚被别的线程解掉（本次缺页发生在解之前）：重执行；从未保护过的页不是我们的 | Just unprotected by another thread (this fault happened before the unprotect): re-execute; pages that were never protected are not ours
