@@ -238,7 +238,7 @@ static int on_fault(void *addr, int is_write, void *uc) {
     range_t *r = (is_write || g_nr_active) ? find((uintptr_t)addr) : NULL;
     if (!r) return 0;
     uintptr_t p = ((uintptr_t)addr - r->base) >> g_shift;
-    uint64_t pc = uc ? ((ucontext_t *)uc)->uc_mcontext->__ss.__pc : 0;
+    uint64_t pc = uc ? ((ucontext_t *)uc)->UC_PC : 0;
     if (r->nr && g_nr_active) {   // OOT_NOREAD_PROBE: a page the GPU wrote last frame is inaccessible until its first CPU access
         int was = atomic_exchange(&r->nr[p], 0);   // 1: this is that first access (record it); 0: another thread took it (or an ordinary write fault)
         uint8_t st = atomic_load(&r->state[p]); if (st == PG_BUSY) { busy_wait(r, p, BUSY_SITE_NOREAD); st = atomic_load(&r->state[p]); }

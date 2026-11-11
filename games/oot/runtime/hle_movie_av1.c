@@ -12,13 +12,17 @@
 #include <stdio.h>
 #define die runtime_fail
 #define LOG(...) do { fprintf(stderr,"[oot-av1] "); fprintf(stderr,__VA_ARGS__); fputc('\n',stderr); } while(0)
+#ifdef __APPLE__
 #include <VideoToolbox/VideoToolbox.h>
+#endif
 #include "dav1d/dav1d.h"
 #include "hle_movie_av1.h"
 struct mav1 {
     uint8_t seq[512]; size_t nseq;
+#ifdef __APPLE__
     CMVideoFormatDescriptionRef fd; VTDecompressionSessionRef vs;
     CVPixelBufferRef got, locked;
+#endif
     int soft;                     // dav1d decodes: no hardware decoder, DM_AV1_DAV1D=1, or a stream VideoToolbox refused (until mav1_reset)
     Dav1dContext *dav1d; Dav1dPicture pic; int has_pic;
     int pipe;                     // dav1d works ahead (mav1_pipelined): set with soft when the stream starts
@@ -26,7 +30,11 @@ struct mav1 {
     uint8_t *y8, *uv; size_t ny8, nuv;   // dav1d's picture as NV12: the chroma interleaved, and the luma of a 10- or 12-bit stream shifted to 8 bits
     int red;
 };
+#ifdef __APPLE__
 static int hw_av1(void) { const char *e = getenv("DM_AV1_DAV1D"); return !(e && *e && *e != '0') && VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1); }
+#else
+static int hw_av1(void) { return 0; }   // Linux: dav1d decodes every stream
+#endif
 /* Frames dav1d works on at once where it is the only decoder (no hardware AV1: before Apple M3). One frame at a time it
    decoded the title movie's 40 Mbit/s stretch (16 s on) at 80 fps on an idle M1 Pro, under the 60 the movie needs once the
    game shares the CPU: the game waited on it, froze and went silent at the same moment every run. Three frames at once with
@@ -39,13 +47,19 @@ int mav1_pipelined(const mav1 *a) { return a->pipe; }
 int mav1_pipeline_depth(void) { return frame_delay(); }
 const char *mav1_backend(const mav1 *a) { return a->soft ? "dav1d" : "VideoToolbox"; }
 static void unlock_picture(mav1 *a) {
+#ifdef __APPLE__
     if (a->locked) { CVPixelBufferUnlockBaseAddress(a->locked, kCVPixelBufferLock_ReadOnly); CVPixelBufferRelease(a->locked); a->locked = NULL; }
+#endif
     if (a->has_pic) { dav1d_picture_unref(&a->pic); a->has_pic = 0; }
 }
 static void av1_close(mav1 *a) {
+#ifdef __APPLE__
     if (a->vs) { VTDecompressionSessionWaitForAsynchronousFrames(a->vs); VTDecompressionSessionInvalidate(a->vs); CFRelease(a->vs); a->vs = NULL; }
     if (a->fd) { CFRelease(a->fd); a->fd = NULL; }
     if (a->got) { CVPixelBufferRelease(a->got); a->got = NULL; }
+#else
+    (void)a;
+#endif
 }
 void mav1_reset(mav1 *a) { unlock_picture(a); av1_close(a); a->nseq = 0; for (int i = 0; i < a->npq; i++) dav1d_picture_unref(&a->pq[i]); a->npq = 0; if (a->dav1d) dav1d_flush(a->dav1d); a->soft = !hw_av1(); a->pipe = pipe_on(a); }
 void mav1_free(mav1 *a) { if (a) { mav1_reset(a); if (a->dav1d) dav1d_close(&a->dav1d); free(a->y8); free(a->uv); free(a); } }
@@ -129,6 +143,7 @@ static const uint8_t *find_seq(const uint8_t *p, size_t n, size_t *len) {
     }
     return NULL;
 }
+#ifdef __APPLE__
 static void av1_on_frame(void *ref, void *src, OSStatus st, VTDecodeInfoFlags fl, CVImageBufferRef img, CMTime pts, CMTime dur) {
     (void)src; (void)fl; (void)pts; (void)dur; mav1 *a = ref;
     if (st || !img) { if (st && !a->red++) LOG("[RED] movie: AV1 decode error (VideoToolbox %d, first case)", (int)st); return; }
@@ -158,6 +173,7 @@ static int av1_open(mav1 *a, const uint8_t *seq, size_t n) {
     static int once; if (!once++) LOG("[movie] AV1: VideoToolbox decoding %dx%d, profile %d level %d", w, h, rec[1] >> 5, rec[1] & 31);
     return 1;
 }
+#endif
 // ---- dav1d ----
 static void d_log(void *cookie, const char *fmt, va_list ap) {
     (void)cookie; char b[256]; vsnprintf(b, sizeof b, fmt, ap);
@@ -263,6 +279,9 @@ static int decode_dav1d(mav1 *a, const uint8_t *data, size_t n, mav1_picture *ou
 
 int mav1_decode(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
     unlock_picture(a);
+#ifdef __linux__
+    return decode_dav1d(a, data, n, out);
+#else
     if (a->soft) return decode_dav1d(a, data, n, out);
     size_t seqn = 0; const uint8_t *seq = find_seq(data, n, &seqn);
     if (seq && (seqn != a->nseq || memcmp(seq, a->seq, seqn) || !a->vs) && !av1_open(a, seq, seqn)) {   // a stream VideoToolbox does not take: dav1d from this temporal unit on (it holds the sequence header)
@@ -287,4 +306,5 @@ int mav1_decode(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
                           !m || CFEqual(m, kCVImageBufferYCbCrMatrix_ITU_R_709_2) ? 2 : CFEqual(m, kCVImageBufferYCbCrMatrix_ITU_R_2020) ? 5 : 1, 0};
     if (m) CFRelease(m);
     return 1;
+#endif
 }
