@@ -1208,6 +1208,43 @@ static void draw(const p_draw *d, const p_draw_idx *di) {
    both sizes. On the Mac the network is replaced by a MetalFX upscale of T. Here every dispatch between the conversion and
    the upscale is skipped and the upscale becomes a linear blit of T into O: the network's shaders (tensor-core MMA, about
    500 inlined calls each) are not translated or compiled at all. */
+/* the two bypasses' upscale: the game writes O through a storage image, which stores the values as they are (an sRGB O is
+   not encoded), so a blit straight into an sRGB O would encode T's already gamma-coded values (dark scenes lifted, the
+   movie's near-black fade posterized into green blocks). Into an sRGB O the blit goes to a scratch image in O's linear
+   format, copied into O byte for byte. Scratch images stay (one per format and size): a submission in flight may use one. */
+static struct { VkImage img; VkDeviceMemory mem; VkFormat fmt; uint32_t w, h; } g_up_scratch[4]; static int g_nup_scratch;
+static VkFormat srgb_linear(VkFormat f) {
+    switch (f) { case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM; case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
+                 case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return VK_FORMAT_A8B8G8R8_UNORM_PACK32; default: return VK_FORMAT_UNDEFINED; }
+}
+static VkImage up_scratch(VkFormat f, uint32_t w, uint32_t h) {
+    for (int i = 0; i < g_nup_scratch; i++) if (g_up_scratch[i].fmt == f && g_up_scratch[i].w == w && g_up_scratch[i].h == h) return g_up_scratch[i].img;
+    if (g_nup_scratch == 4) VKDIE("upscale: a fifth scratch image (format %d %ux%u)", (int)f, w, h);
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    VkImage img; VKCHECK(vkCreateImage(V.dev, &ci, NULL, &img));
+    VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, img, &req);
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = vk_memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+    VkDeviceMemory mem; VKCHECK(vkAllocateMemory(V.dev, &ai, NULL, &mem)); VKCHECK(vkBindImageMemory(V.dev, img, mem, 0));
+    VkImageMemoryBarrier2 b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = img, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b}; vkCmdPipelineBarrier2(vk_cb(), &di);
+    g_up_scratch[g_nup_scratch++] = (typeof(g_up_scratch[0])){img, mem, f, w, h};
+    VKLOG("upscale: into an sRGB O through a %ux%u scratch image in format %d, copied unchanged", w, h, (int)f);
+    return img;
+}
+static void raw_upscale(vtex *src, int32_t sw, int32_t sh, vtex *dst) {
+    uint32_t dw, dh; VkFormat df; vk_tex_dims(dst, &dw, &dh, &df); VkFormat lin = srgb_linear(df);
+    VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
+                      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int32_t)dw, (int32_t)dh, 1}}};
+    if (lin == VK_FORMAT_UNDEFINED) { vkCmdBlitImage(vk_cb(), vk_tex_image(src), VK_IMAGE_LAYOUT_GENERAL, vk_tex_image(dst), VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR); return; }
+    VkImage sc = up_scratch(lin, dw, dh);
+    vkCmdBlitImage(vk_cb(), vk_tex_image(src), VK_IMAGE_LAYOUT_GENERAL, sc, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    full_barrier();
+    VkImageCopy cp = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .extent = {dw, dh, 1}};
+    vkCmdCopyImage(vk_cb(), sc, VK_IMAGE_LAYOUT_GENERAL, vk_tex_image(dst), VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
+}
 static struct { uint64_t up_frame, frame; vtex *up[8]; int nup; vtex *t; tex_t tt; uint64_t skipped, frames; } g_mv = {.up_frame = ~0ull, .frame = ~0ull};
 static void mv_note_upload(vtex *v) {
     if (g_mv.up_frame != g_presents) { g_mv.up_frame = g_presents; g_mv.nup = 0; }
@@ -1235,10 +1272,8 @@ static int mv_dispatch(const vshader *cs) {
     if (img && img != g_mv.t && t.d.width > g_mv.tt.d.width && t.d.height > g_mv.tt.d.height) {   /* the upscale: T -> O */
         g_mv.frame = ~0ull;
         end_pass(4); pclr_flush();
-        VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int32_t)g_mv.tt.d.width, (int32_t)g_mv.tt.d.height, 1}},
-                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int32_t)t.d.width, (int32_t)t.d.height, 1}}};
         vk_tex_upload_if_stale(img, &t); vk_tex_mark_read(g_mv.t);
-        vkCmdBlitImage(vk_cb(), vk_tex_image(g_mv.t), VK_IMAGE_LAYOUT_GENERAL, vk_tex_image(img), VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+        raw_upscale(g_mv.t, (int32_t)g_mv.tt.d.width, (int32_t)g_mv.tt.d.height, img);
         vk_tex_gpu_wrote(img); full_barrier();
         if (!g_mv.frames++) VKLOG("[movie] the movie network is skipped; T %ux%u -> O %ux%u by a linear blit", g_mv.tt.d.width, g_mv.tt.d.height, t.d.width, t.d.height);
         return 1;
@@ -1284,9 +1319,7 @@ static int nb_dispatch(const vshader *cs) {
     vtex *tv = vk_tex_get(&g_nb.t), *ov = vk_tex_get(&o);
     end_pass(4); pclr_flush();
     vk_tex_upload_if_stale(ov, &o); vk_tex_mark_read(tv);
-    VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int32_t)lrintf(cw), (int32_t)lrintf(ch), 1}},
-                      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {(int32_t)o.d.width, (int32_t)o.d.height, 1}}};
-    vkCmdBlitImage(vk_cb(), vk_tex_image(tv), VK_IMAGE_LAYOUT_GENERAL, vk_tex_image(ov), VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    raw_upscale(tv, (int32_t)lrintf(cw), (int32_t)lrintf(ch), ov);
     vk_tex_gpu_wrote(ov); full_barrier();
     if (!g_nb.done++) VKLOG("[net-bypass] the end-of-frame network %.16s is replaced: T %ux%u region %.0fx%.0f -> O %ux%u by a linear blit", cs->key, g_nb.t.d.width, g_nb.t.d.height, cw, ch, o.d.width, o.d.height);
     return 1;
