@@ -3,7 +3,8 @@
    vsync event ticks at 60 Hz from a host thread. */
 #include "runtime.h"
 #ifdef GAME_OOT
-#define GAME_WINDOW_TITLE "Ocarina of Time — Linux"
+#define GAME_WINDOW_TITLE "oot"
+#define GAME_APP_ID "oot"   /* the Wayland app_id (SDL takes the binary name, oot-native, without it) */
 #else
 #define GAME_WINDOW_TITLE "Breath of the Wild — Linux"
 #endif
@@ -113,6 +114,9 @@ void runtime_front_run(void (*callback)(void)) {
 #ifdef VK_BACKEND
     if (!getenv("TOTK_HEADLESS")) {
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");   /* SIGTERM ends the process as without SDL */
+#ifdef GAME_APP_ID
+        SDL_SetHint(SDL_HINT_APP_ID, GAME_APP_ID);
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO)) runtime_fail("SDL video");
         int w = 1920, h = 1080; const char *e = getenv("TOTK_WINDOW_SIZE"); if (e) sscanf(e, "%dx%d", &w, &h);
         vk_sdl_window = SDL_CreateWindow(GAME_WINDOW_TITLE, w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);   /* buffers at the output's pixel size (fractional scale) */
