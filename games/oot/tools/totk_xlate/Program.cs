@@ -155,6 +155,10 @@ static class SwshXlate
         // alignment, and the shader adds the remainder (Ryujinx GlobalToStorage)
         public int QueryHostStorageBufferOffsetAlignment() => _job["set"] is JsonNode ? 256 : 16;
         public bool QueryHasUnalignedStorageBuffer() => _job["set"] is JsonNode;
+        // Vulkan target: NVN's driver constants c0+0x640/0x644/0x648 (base vertex, base instance, draw index) become
+        // gl_BaseVertex / gl_BaseInstance / gl_DrawID (Ryujinx DrawParametersReplace): the backend's c0 bank leaves them 0,
+        // and the text renderer's vertex shader indexes its glyph runs by base instance (Service.cs VertexBaseInstance on Metal)
+        public bool QueryHasConstantBufferDrawParameters() => _job["set"] is JsonNode;
         // 作业 reduced = true：放宽精度——翻译器只给强制精确的运算打 NoContraction（缺省全部打：保持 Maxwell 分开舍入的逐位结果，代价是 MSL 里大量禁优化的 spvFMul 等）
         // Job reduced = true: relaxed precision - the translator marks NoContraction only on operations that must be exact (the default marks all: keeps the bit-exact results of Maxwell's separate rounding, at the cost of many optimization-disabled spvFMul etc. in the MSL)
         public bool QueryHostReducedPrecision() => _job["reduced"] is JsonNode n && (bool)n;
