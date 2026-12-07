@@ -388,7 +388,7 @@ static int kick_filter_on(void) {
 }
 static void note_host_slot(thr_t *t) {   // the calling thread, once its slots are set (its first SVC): for core_kick
     if (t->hle_slot || !runtime_hle_tsd_off) return;
-    uintptr_t tp; __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp));
+    uintptr_t tp = runtime_tp();   // the thread's TSD base (Linux reads 0 from TPIDRRO_EL0)
     __atomic_store_n(&t->hle_slot, (volatile uintptr_t *)(tp + runtime_hle_tsd_off), __ATOMIC_RELEASE);
 }
 static int core_kick(thr_t *t) {   // holding G, t waiting: mark (and signal) the owners t may preempt; returns how many
