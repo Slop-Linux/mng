@@ -21,9 +21,7 @@ typedef struct {
     p_bind_buf ubo[6][16], ssbo[6][16]; uint64_t tex[6][128], samp[6][128], img[6][32];
     int st_vmask[2], st_wmask[2], st_ref[2]; p_poly_offset po; float blend_color[4];
     int depth_clamp, render_disabled, raster_discard; int64_t copy_stride;
-#ifdef GAME_NS2
     uint8_t push[2][NVN_PUSH_SIZE];   /* NVN2 push constants: the graphics (0) and compute (1) blocks, read as c[NVN_PUSH_BANK] */
-#endif
 } state_t;
 static state_t S;
 /* generations: what a draw derives from the state is rebuilt only when its inputs changed (per stage bindings, fixed-function
@@ -1467,13 +1465,12 @@ static int same_rt(const p_set_rt *a, const p_set_rt *b) {
     if ((a->depth ? a->depth->serial : 0) != (b->depth ? b->depth->serial : 0)) return 0;
     return !a->depth || same_view(&a->dview, a->has_dview, &b->dview, b->has_dview);
 }
-#ifdef GAME_OOT
-/* ---------- guest queue ordering (Ocarina of Time; nvn_mtl.m qwait_* / mtl_qo_*, nvn_queue_order.inc) ----------
+/* ---------- guest queue ordering (every game, as nvn_mtl.m qwait_* / mtl_qo_*, nvn_queue_order.inc) ----------
    Every guest queue replays into the one Vulkan queue in submit order. The value each event will hold once the signals
    replayed so far execute is projected here; a wait whose target neither the projection nor memory reaches stops the
    replay before it (hle_nvn.c parks the rest of the submission: the cursors into the guest's command memory, outermost
    last, and the replay state S) and the queue that produces the event replays first. */
-uint64_t g_qwait_queue;   /* guest queue (NVNqueue address) of the submission being replayed (hle_nvn.c) */
+extern uint64_t g_qwait_queue;   /* guest queue (NVNqueue address) of the submission being replayed (hle_nvn.c) */
 typedef struct { volatile uint32_t *val; uint32_t projected, hist[8]; unsigned nhist; uint64_t queue, fence; } qwait_ev;
 static qwait_ev g_qwait_ev[512]; static uint64_t g_qwait_waits, g_qwait_unready, g_qwait_signals;
 static qwait_ev *qwait_find(volatile uint32_t *val, int add) {
@@ -1511,7 +1508,7 @@ static void qwait_check(volatile uint32_t *val, uint32_t mode, uint32_t target) 
 }
 static int g_qo_armed, g_qo_stopped, g_qo_ncur;
 static const uint8_t *g_qo_cur[40];
-int (*g_qo_signal_releases)(volatile uint32_t *val);   /* hle_nvn.c: a parked queue's wait is now ready */
+extern int (*g_qo_signal_releases)(volatile uint32_t *val);   /* hle_nvn.c (nvn_queue_order.inc): a parked queue's wait is now ready */
 static void qo_push(const uint8_t *p) { if (g_qo_ncur >= 40) VKDIE("guest queue cursor deeper than 40 calls"); g_qo_cur[g_qo_ncur++] = p; }
 void mtl_qo_arm(int on) { g_qo_armed = on; g_qo_stopped = 0; g_qo_ncur = 0; }
 int mtl_qo_stopped(void) { return g_qo_stopped; }
@@ -1531,8 +1528,6 @@ static void clear_buf(const uint64_t *r) {
     gw_note(r[0], r[0] + r[1]);
     full_barrier(); g_copies++;
 }
-#endif
-#ifdef GAME_OOT
 /* The uniform captures (nvn_mtl.m ucap) are not taken by this backend (mtl_sub_capture_ubos): nothing to overlay or keep. */
 void mtl_sub_snapshot_ubos_rest(const uint64_t *h, int n, int ncur, uint64_t top, void *cap) { (void)h; (void)n; (void)ncur; (void)top; free(cap); }
 void *mtl_ucap_overlay(const void *base, const void *over) { (void)base; (void)over; return NULL; }
@@ -1549,24 +1544,16 @@ void mtl_pool_forget_address(const void *owner) { (void)owner; }
 /* nvn_mtl.m writes a finished rendering back when a new texture object reuses its storage; here images are keyed by guest
    memory and layout, so the new object takes the same image with that rendering in it. */
 void mtl_wb_storage_reused(const uint8_t *mem, uint64_t n) { (void)mem; (void)n; }
-#endif
 void mtl_exec(const uint8_t *p) {
     if (!g_inited) { g_inited = 1; state_reset(); support_init(); }
     for (;;) {
         op_hdr h; memcpy(&h, p, sizeof h); g_op = p;
         if (h.size < 8 || (h.size & 7) || h.op >= OP_COUNT_) VKDIE("corrupt command record at %p: op %u size %u", (const void *)p, h.op, h.size);
         const void *a = p + 8;
-#ifdef GAME_OOT
-        /* zeldaVR stereo B2 eye marks (nvn_mtl.m g_eye_region): one replay, the right eye's and the shared ops */
-        static uint32_t eye_region = 3;
-        if (h.op == OP_EYE) { p_eye e; memcpy(&e, a, sizeof e); eye_region = e.mask; p += h.size; continue; }
-        if (eye_region != 3 && !(eye_region & 2u)) { p += h.size; continue; }
-#endif
         switch (h.op) {
             case OP_END: return;
             case OP_BEGIN: break;
             case OP_JUMP: memcpy(&p, a, 8); continue;
-#ifdef GAME_OOT
             case OP_CALL: { const uint8_t *t; memcpy(&t, a, 8); mtl_exec(t);
                 if (g_qo_stopped) { qo_push(p + h.size); return; }   /* the caller resumes after the call */
                 break; }
@@ -1585,10 +1572,6 @@ void mtl_exec(const uint8_t *p) {
                     if (b->compute) g_gen_bind[5]++; else for (int i = 0; i < 5; i++) g_gen_bind[i]++;
                 }
                 break; }
-#else
-            case OP_CALL: { const uint8_t *t; memcpy(&t, a, 8); mtl_exec(t); break; }
-            case OP_SIGNAL_EVENT: { volatile uint32_t *val; uint32_t m, v; memcpy(&val, a, 8); memcpy(&m, (const uint8_t *)a + 8, 4); memcpy(&v, (const uint8_t *)a + 12, 4); vk_sub_post(1, val, m, v, 0); break; }
-#endif
             case OP_REPORT_COUNTER: { uint64_t t, ad; memcpy(&t, a, 8); memcpy(&ad, (const uint8_t *)a + 8, 8); cpend_push(ad, t != NVN_COUNTER_TYPE_SAMPLES_PASSED);
                 if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) q_report(ad, g_pass_open); else vk_sub_post(2, NULL, 0, 0, ad); break; }
             case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) q_reset(g_pass_open); break; }
@@ -1688,6 +1671,9 @@ static void pt_frame(uint64_t present) {
     for (int i = 0; i < g_npp; i++) VKLOG("  pipeline pass #%d: %d draws vs %s fs %s", g_pp[i].pass, g_pp[i].draws, g_pp[i].vs ? g_pp[i].vs->key : "-", g_pp[i].fs ? g_pp[i].fs->key : "-");
     g_npp = 0;
 }
+static _Atomic int g_present_hold; static _Atomic uint64_t g_present_skipped;
+void mtl_present_hold(int on) { atomic_store(&g_present_hold, on != 0); }
+uint64_t mtl_present_skipped(void) { return atomic_load_explicit(&g_present_skipped, memory_order_relaxed); }
 uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4]) {
     (void)period_s; g_presents++; vk_tex_frame();
     { /* a frame over 60 ms: where the time went (vk_wait_stats; mtl_wait counts every thread) */
@@ -1704,6 +1690,9 @@ uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4]) {
        waited for the whole backlog */
     { static int ahead = -1; static uint64_t fence[16]; if (ahead < 0) { const char *e = getenv("TOTK_VK_FRAMES_AHEAD"); ahead = e ? atoi(e) : 2; if (ahead > 15) ahead = 15; }
       if (ahead > 0) { uint64_t f = fence[(g_presents + 16 - (uint64_t)ahead) % 16]; if (f && !mtl_wait(f, 0)) { int a_ = runtime_core_away(); mtl_wait(f, UINT64_MAX); runtime_core_back(&a_); } fence[g_presents % 16] = mtl_last_fence(); } }
+    /* mtl_present_hold (games/oot/runtime/oot_model_swap.h: a character swap rebuilding its models): the frame is not
+       presented and the window keeps the last picture; held frames take no present ticket (nvn_mtl.m g_present_skipped) */
+    if (atomic_load(&g_present_hold)) { atomic_fetch_add_explicit(&g_present_skipped, 1, memory_order_relaxed); g_frame_passes = g_frame_draws = 0; pt_frame(g_presents); return 0; }
     if (t) {
         vtex *v = vk_tex_get(t);
         if (v) { vk_tex_mark_read(v); uint32_t w, h; VkFormat f; vk_tex_dims(v, &w, &h, &f);
@@ -1752,3 +1741,20 @@ int mtl_pipeline_archive_tool(int argc, char **argv) { (void)argc; (void)argv; r
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
 void mtl_pin_refs(void (*mark)(uint64_t)) { (void)mark; }
 void mtl_probe_pin_rt(const tex_t *t) { (void)t; }
+/* nvn_mtl.m's display-link pacing, MetalFX frame interpolation, raw pool table, pipeline archive and MSL scan have no
+   counterpart here (FIFO presents, SPIR-V shaders, pools bound by vk_pool.c): no display-link ticks, no pacing record, no
+   counts. A shader-code pool's address is never read by the GPU through this backend's pool sets. */
+void mtl_link_paced_ticks(unsigned n) { (void)n; }
+int mtl_present_diag(uint64_t n, double *t_in, double *tick, double *target, double *blit_end, int *merged) { (void)n; (void)t_in; (void)tick; (void)target; (void)blit_end; (void)merged; return 0; }
+void mfx_cutscene(int on) { (void)on; }
+void mtl_pool_code_address(const void *mem, uint64_t size) { (void)mem; (void)size; }
+uint64_t mtl_shader_scan_ns_take(void) { return 0; }
+void mtl_dispatch_barrier_stats(uint64_t v[5]) { memset(v, 0, 5 * sizeof *v); }
+void mtl_pend_overlay_stats(uint64_t v[8]) { memset(v, 0, 8 * sizeof *v); }
+void mtl_pool_gen_stats(uint64_t out[9]) { memset(out, 0, 9 * sizeof *out); }
+void mtl_migrate_stats(uint64_t *n, uint64_t *rows, uint64_t *bytes, uint64_t *ns) { *n = *rows = *bytes = *ns = 0; }
+void mtl_par_open_stats(uint64_t *n, uint64_t *ns) { *n = *ns = 0; }
+/* nvn_mtl.m's one-off read-back tracking (TOTK_SYNC_LAG, TOTK_READBACK_*) is off unless asked for; this backend makes GPU
+   renderings the CPU reads land through mtl_pool_invalidate (vk_tex.c write-back), so nothing is left to wait for. */
+uint64_t mtl_pool_read_check(const uint8_t *p, uint64_t n, uint64_t *ticket) { (void)p; (void)n; *ticket = 0; return 0; }
+void mtl_pool_read_wait(uint64_t fence, uint64_t ticket) { (void)fence; (void)ticket; }

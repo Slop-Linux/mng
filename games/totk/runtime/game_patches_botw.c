@@ -1965,11 +1965,11 @@ void arrow_log_arm(Module *m) {
     fprintf(stderr, "[botw] TOTK_ARROW_LOG: each falling arrow's update is logged (main+%#x)\n", ARROW_LOG_SITE);
 }
 static int botw_arrow_hook(ucontext_t *u) {
-    float g, s2; memcpy(&g, &u->uc_mcontext->__ns.__v[1], 4); memcpy(&s2, &u->uc_mcontext->__ns.__v[2], 4);
+    float g, s2; memcpy(&g, &UC_V(u)[1], 4); memcpy(&s2, &UC_V(u)[2], 4);
     const float s9 = s2 + g; __uint128_t v = 0; memcpy(&v, &s9, 4);
-    u->uc_mcontext->__ns.__v[9] = v; u->uc_mcontext->__ss.__pc += 4;   /* the instruction the brk took */
+    UC_V(u)[9] = v; u->UC_PC += 4;   /* the instruction the brk took */
     if (atomic_fetch_add(&g_arrow_lines, 1) >= 20000) return 1;
-    const uint64_t a = u->uc_mcontext->__ss.__x[20]; const float *vel = (const float *)(uintptr_t)(a + 0x110);
+    const uint64_t a = u->UC_X[20]; const float *vel = (const float *)(uintptr_t)(a + 0x110);
     float ratio = 1; if (frame_step_data) { uint64_t bits = atomic_load(frame_step_data); memcpy(&ratio, &bits, 4); }
     fprintf(stderr, "[arrow] %.4f arrow %#llx ratio %.4f gravity %.5f dir_y %.5f velocity %.5f %.5f %.5f\n",
             clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9, (unsigned long long)a, ratio, g, s2, vel[0], vel[1], vel[2]);
@@ -1994,10 +1994,10 @@ void snd_log_arm(Module *m) {
 }
 static int botw_snd_hook(ucontext_t *u) {   /* one caller, the frame loop: plain statics */
     static uint64_t t0; static unsigned frames, floored; static double game, sound; static float lo, hi, floor_lo, floor_hi;
-    float d, f; memcpy(&d, &u->uc_mcontext->__ns.__v[0], 4); memcpy(&f, &u->uc_mcontext->__ns.__v[1], 4);
+    float d, f; memcpy(&d, &UC_V(u)[0], 4); memcpy(&f, &UC_V(u)[1], 4);
     const float s8 = d < f ? f : d;   /* mi after fcmp s0, s1: s0 < s1 (a NaN keeps s0, as the select does) */
     __uint128_t v = 0; memcpy(&v, &s8, 4);
-    u->uc_mcontext->__ns.__v[8] = v; u->uc_mcontext->__ss.__pc += 4;   /* the instruction the brk took */
+    UC_V(u)[8] = v; u->UC_PC += 4;   /* the instruction the brk took */
     const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (!t0) { t0 = now; return 1; }
     if (!frames) { lo = hi = d; floor_lo = floor_hi = f; }
@@ -2013,7 +2013,7 @@ static int botw_snd_hook(ucontext_t *u) {   /* one caller, the frame loop: plain
 #endif
 int botw_jq_hook(void *context) {   /* SIGTRAP from loader.c crash(): 1 = it was one of ours, handled */
 #ifdef GAME_BOTW190
-    if (g_arrow_on && ((ucontext_t *)context)->uc_mcontext->__ss.__pc == (uintptr_t)g_arrow_main + ARROW_LOG_SITE) return botw_arrow_hook(context);
+    if (g_arrow_on && ((ucontext_t *)context)->UC_PC == (uintptr_t)g_arrow_main + ARROW_LOG_SITE) return botw_arrow_hook(context);
 #endif
 #ifdef GAME_BOTW160
     if (g_pad_log_on && ((ucontext_t *)context)->UC_PC == (uintptr_t)g_pad_main + PAD_LOOP) return botw_pad_hook(context);
@@ -2024,7 +2024,7 @@ int botw_jq_hook(void *context) {   /* SIGTRAP from loader.c crash(): 1 = it was
     if (g_cdp_cam_on && ((ucontext_t *)context)->UC_PC == (uintptr_t)g_cdp_main + CDP_CAM_SITE) return botw_cdp_cam_hook(context);
 #endif
 #ifdef GAME_BOTW190
-    if (g_snd_on && ((ucontext_t *)context)->uc_mcontext->__ss.__pc == (uintptr_t)g_snd_main + SND_LOG_SITE) return botw_snd_hook(context);
+    if (g_snd_on && ((ucontext_t *)context)->UC_PC == (uintptr_t)g_snd_main + SND_LOG_SITE) return botw_snd_hook(context);
 #endif
     if (!g_jq_on) return 0;
     ucontext_t *u = context; uint64_t pc = u->UC_PC, *x = u->UC_X;

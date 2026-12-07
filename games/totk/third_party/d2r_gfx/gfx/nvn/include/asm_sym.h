@@ -17,3 +17,13 @@
 #else
 #define CSTRING_SECTION .section .rodata.str1.1,"aMS",%progbits,1
 #endif
+/* The same in a C file's top-level __asm__ string. */
+#ifdef __APPLE__
+#define ASM_SYM_STR(x) "_" #x
+#define ASM_PAGE_STR(x) "_" #x "@PAGE"
+#define ASM_PAGEOFF_STR(x) "_" #x "@PAGEOFF"
+#else
+#define ASM_SYM_STR(x) #x
+#define ASM_PAGE_STR(x) #x
+#define ASM_PAGEOFF_STR(x) ":lo12:" #x
+#endif

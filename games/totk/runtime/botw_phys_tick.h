@@ -19,6 +19,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include "asm_sym.h"
 
 enum {
     BOTW_PHYS_WORLDS = 8,
@@ -109,7 +110,7 @@ extern void botw_phys_tick_trampoline(void);
 __asm__(
     ".text\n"
     ".p2align 2\n"
-    "_botw_phys_tick_trampoline:\n"
+    ASM_SYM_STR(botw_phys_tick_trampoline) ":\n"
     "sub sp, sp, #672\n"
     "stp x29, x30, [sp, #0]\n"
     "mov x29, sp\n"
@@ -140,8 +141,8 @@ __asm__(
     "stp q28, q29, [sp, #608]\n"
     "stp q30, q31, [sp, #640]\n"
     "mov x0, x8\n"
-    "adrp x16, _g_botw_phys_tick_fn@PAGE\n"
-    "ldr x16, [x16, _g_botw_phys_tick_fn@PAGEOFF]\n"
+    "adrp x16, " ASM_PAGE_STR(g_botw_phys_tick_fn) "\n"
+    "ldr x16, [x16, " ASM_PAGEOFF_STR(g_botw_phys_tick_fn) "]\n"
     "blr x16\n"
     "mov w9, w0\n"
     "ldp q30, q31, [sp, #640]\n"

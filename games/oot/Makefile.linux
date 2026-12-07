@@ -10,7 +10,7 @@ CFLAGS = -std=gnu11 $(OPT) -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-fu
   -fno-strict-aliasing -D_GNU_SOURCE $(DEFS) $(BACKEND) -Iruntime/linux/include -include darwin_compat.h -Ithird_party/d2r_gfx/gfx/nvn/include -Ithird_party -I. -Ibuild \
   $(shell pkg-config --cflags $(PKGS)) -I$(shell pkg-config --variable=includedir opus)/opus
 LIBS := $(shell pkg-config --libs $(PKGS)) -lpthread -lm -ldl
-RUNTIME := loader game_data game_patches_ns2 ns2_host ns2_codec hle_movie_av1 ns2_audio_out ns2_opus_ms offline_host world_survey \
+RUNTIME := loader game_data game_patches_ns2 ns2_host ns2_codec hle_movie_av1 ns2_audio_out audio_input ns2_opus_ms offline_host world_survey \
   game_slot services romfs threads hle_stack gfx_bridge account input hid_feedback motion_fusion autoload gfx_probe memory_probe \
   shared_font ipc audio_renderer audio_mixer audio_reverb audio_effects fs_host opus_codec movie_host time_host applet_host swkbd_host
 RUNTIME_ASM := gate hle_stack thread_enter

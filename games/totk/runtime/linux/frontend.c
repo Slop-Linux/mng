@@ -142,3 +142,29 @@ void vr_camera_control_read(vr_cam_state *out) { memset(out, 0, sizeof *out); }
 int vr_ipd_pct(void) { return 100; }
 void vr_b2_present_eye(int eye) { (void)eye; }
 void runtime_vpool_probe(void) { fprintf(stderr, "[totk] probe-vpool: Metal-only\n"); exit(2); }
+/* The settings panel's controller targets (input file "settings press <n>") and the HUD corner box's screenshot are the Mac
+   frontends' (frontend.m, hud_box.h); this window has neither. */
+void runtime_settings_press(int n) { (void)n; }
+void runtime_front_hud_shot(const char *path) { (void)path; }
+#ifdef GAME_OOT
+/* zeldaVR/gfx/totk_vr.m and oot_vr_gear_options.h without a headset: VR never starts here, so the VR page's options read
+   their defaults (vr_option's second argument there). */
+int vr_oot_blade_contact(void) { return 0; }
+int vr_oot_bomb_cone(void) { return 20; }
+int vr_oot_bomb_flowers(void) { return 0; }
+int vr_oot_bomb_hands(void) { return 0; }
+int vr_oot_bomb_pull(void) { return 1; }
+int vr_oot_bomb_reach_dm(void) { return 40; }
+int vr_oot_bomb_strength(void) { return 120; }
+int vr_oot_bomb_throw_mode(void) { return 0; }
+int vr_oot_boomerang_hands(void) { return 0; }
+int vr_oot_boomerang_throw(void) { return 0; }
+int vr_oot_bottle_hands(void) { return 0; }
+int vr_oot_detail(void) { return 0; }
+int vr_oot_guard_body(void) { return 0; }
+int vr_oot_hookshot_hands(void) { return 0; }
+int vr_oot_jump_hits(void) { return 0; }
+int vr_oot_lod_true(void) { return 0; }
+int vr_oot_move_head(void) { return 1; }
+int vr_oot_stick_hands(void) { return 0; }
+#endif
