@@ -17,7 +17,11 @@
 #include <unistd.h>
 
 int totk_depth_near_minus_w(void);   /* hle_nvn.c: nvnDeviceSetDepthMode(NEAR_IS_MINUS_W) */
+#ifdef GAME_OOT
+#define CHAIN "oot"   /* the cache directory under TOTK_SHADER_CACHE; launch-oot.sh empties it when the translator changes */
+#else
 #define CHAIN "botw-vk-v2"
+#endif
 
 static FILE *g_in, *g_out; static char g_dir[4096], g_seed[4096];
 static pthread_mutex_t g_sh_mu = PTHREAD_MUTEX_INITIALIZER;
